@@ -530,7 +530,7 @@ impl brep_protocol::Kernel for NextBrep {
     }
 
     fn version(&self) -> String {
-        "0.32.2".into()
+        "0.36.0".into()
     }
 
     fn tolerance(&self) -> f64 {
@@ -671,6 +671,7 @@ impl brep_protocol::Kernel for NextBrep {
         let options = brep_kernel::FilletOptions {
             follow_tangent_chains: true,
             refuse_pinch: true,
+            ..Default::default()
         };
         Ok(Some(
             brep_kernel::fillet_edges_with_options(s, &found, None, radius, options, None)
@@ -1193,7 +1194,7 @@ impl brep_protocol::Kernel for NextBrep {
         }
     }
 
-    /// What next.BREP 0.32.2 has one call of the protocol's shape for. It has no such call for ray
+    /// What next.BREP 0.36.0 has one call of the protocol's shape for. It has no such call for ray
     /// casts, distances or Betti numbers, so those are left out with the operations it does not
     /// have.
     fn supports(&self) -> Vec<String> {
