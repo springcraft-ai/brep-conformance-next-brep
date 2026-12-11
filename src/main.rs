@@ -465,6 +465,25 @@ fn edge_at(s: &BrepSolid, p: model::Vec3) -> Result<u64, Refusal> {
         .ok_or_else(|| Refusal::invalid(format!("no edge passes through {p:?}")))
 }
 
+/// Every edge that passes within `10·ε` of a point, by next.BREP's own projection onto each edge.
+fn edges_near(s: &BrepSolid, p: model::Vec3) -> impl Iterator<Item = u64> + '_ {
+    let q = v3(p);
+    s.edges.iter().filter(|e| !e.degenerate).filter_map(move |e| {
+        let hit = project_point_to_curve(&e.curve, q).ok()?;
+        let within = hit.u >= e.t0.min(e.t1) && hit.u <= e.t0.max(e.t1);
+        (within && hit.distance <= ADDRESS).then_some(e.id)
+    })
+}
+
+/// Whether an edge is a seam of `face`: every use of the edge lies in that one face, so a point on
+/// it lies on that face and on no other.
+fn seam_of(s: &BrepSolid, edge: u64, face: u64) -> bool {
+    s.shells.iter().flat_map(|sh| &sh.faces).all(|f| {
+        f.id == face
+            || !f.loops.iter().flat_map(|l| &l.coedges).any(|c| c.edge_id == edge)
+    })
+}
+
 /// The face each point lies on. next.BREP's resolver takes the nearest face within a millimetre,
 /// so the point is first held to the contract's `10·ε`: next.BREP must classify it on the
 /// boundary at that tolerance, and a point on an edge, where several faces meet, is one the
@@ -477,12 +496,13 @@ fn faces_at(s: &BrepSolid, points: &[model::Vec3]) -> Result<Vec<u64>, Refusal> 
             if on != PointClass::On {
                 return Err(Refusal::invalid(format!("no face passes through {p:?}")));
             }
-            if edge_at(s, p).is_ok() {
+            let face = resolve_face_by_point(s, v3(p)).map_err(refused)?;
+            if edges_near(s, p).any(|e| !seam_of(s, e, face)) {
                 return Err(Refusal::unsupported(
                     "a point on an edge or a vertex, where several faces meet",
                 ));
             }
-            resolve_face_by_point(s, v3(p)).map_err(refused)
+            Ok(face)
         })
         .collect()
 }
