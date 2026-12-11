@@ -507,9 +507,10 @@ fn faces_at(s: &BrepSolid, points: &[model::Vec3]) -> Result<Vec<u64>, Refusal> 
         .collect()
 }
 
-/// Which of an edge's own faces holds `p`, trims and all: next.BREP's face resolver goes by the
-/// nearest untrimmed surface, which cannot tell apart two faces on one carrier (a cylinder's two
-/// halves, coplanar pieces). `None` when no face, or more than one, holds it.
+/// The edge's own face that the point `p` addresses: the one face of the two whose trimmed
+/// region holds `p` within the contract's `10·ε`, so a point on either of two faces that share
+/// one carrier (a cylinder's two halves, coplanar pieces) names that face. `None` when no face,
+/// or more than one, holds it.
 fn face_of_edge_at(faces: &[&brep_kernel::FaceRecord], p: model::Vec3) -> Option<u64> {
     let q = v3(p);
     let mut hits = faces.iter().filter(|f| {
@@ -522,55 +523,6 @@ fn face_of_edge_at(faces: &[&brep_kernel::FaceRecord], p: model::Vec3) -> Option
                 Ok(brep_kernel::PolygonClass::Inside | brep_kernel::PolygonClass::Boundary)
             )
     });
-    let first = hits.next()?;
-    hits.next().is_none().then_some(first.id)
-}
-
-/// Of an edge's own faces, the one joined to `named` by a run of faces that meet smoothly (their
-/// outward normals agree at each crossed edge's middle): next.BREP builds a smooth wall from a
-/// profile of several segments as one face per segment, where the protocol names the wall by a
-/// point anywhere on it. `None` when neither face, or both, is so joined.
-fn smooth_to(s: &BrepSolid, named: u64, faces: &[&brep_kernel::FaceRecord]) -> Option<u64> {
-    use std::collections::{HashMap, HashSet};
-    let all: HashMap<u64, &brep_kernel::FaceRecord> =
-        s.shells.iter().flat_map(|sh| sh.faces.iter()).map(|f| (f.id, f)).collect();
-    let mut by_edge: HashMap<u64, Vec<u64>> = HashMap::new();
-    for f in all.values() {
-        for c in f.loops.iter().flat_map(|l| l.coedges.iter()) {
-            by_edge.entry(c.edge_id).or_default().push(f.id);
-        }
-    }
-    let outward = |f: &brep_kernel::FaceRecord, p: Vec3| -> Option<Vec3> {
-        let h = brep_kernel::project_point_to_surface(&f.surface, p).ok()?;
-        let n = f.surface.normal(h.u, h.v).ok()?;
-        Some(if f.same_sense { n } else { n.scale(-1.0) })
-    };
-    let mut seen: HashSet<u64> = HashSet::from([named]);
-    let mut queue = vec![named];
-    while let Some(id) = queue.pop() {
-        let f = all.get(&id)?;
-        for c in f.loops.iter().flat_map(|l| l.coedges.iter()) {
-            let Some(e) = s.edges.iter().find(|e| e.id == c.edge_id && !e.degenerate) else {
-                continue;
-            };
-            let Ok(mid) = e.curve.evaluate(0.5 * (e.t0 + e.t1)) else {
-                continue;
-            };
-            for &o in by_edge.get(&e.id).into_iter().flatten() {
-                if seen.contains(&o) {
-                    continue;
-                }
-                let (Some(a), Some(b)) = (outward(f, mid), outward(all[&o], mid)) else {
-                    continue;
-                };
-                if a.dot(b) >= (1e-6f64).cos() {
-                    seen.insert(o);
-                    queue.push(o);
-                }
-            }
-        }
-    }
-    let mut hits = faces.iter().filter(|f| seen.contains(&f.id));
     let first = hits.next()?;
     hits.next().is_none().then_some(first.id)
 }
@@ -1115,10 +1067,7 @@ impl brep_protocol::Kernel for NextBrep {
         let (_, faces) = brep_blend::fillet::analyze::edge_and_faces(s, id).map_err(refused)?;
         let named = match face_of_edge_at(&faces, face) {
             Some(id) => id,
-            None => {
-                let at = faces_at(s, &[face])?[0];
-                smooth_to(s, at, &faces).unwrap_or(at)
-            }
+            None => faces_at(s, &[face])?[0],
         };
         let (a, b) = match faces.as_slice() {
             [first, _] if first.id == named => (d1, d2),
