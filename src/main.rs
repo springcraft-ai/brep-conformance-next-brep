@@ -1181,8 +1181,27 @@ impl brep_protocol::Kernel for NextBrep {
                 ));
             }
         };
+        // The cut runs along the named edge's chain, `d1` kept on the named face's side across
+        // each join: the named edge first (its faces set the sides), then a point of every other
+        // edge of its smooth chain, which next.BREP chamfers as one when the selection covers it.
+        let mut points = vec![v3(edge)];
+        if let Ok((members, _)) = brep_blend::blend::smooth_chain_members(s, id) {
+            for member in members.into_iter().filter(|member| *member != id) {
+                let record = s
+                    .edges
+                    .iter()
+                    .find(|e| e.id == member)
+                    .ok_or_else(|| Refusal::invalid("a chain edge has no record"))?;
+                points.push(
+                    record
+                        .curve
+                        .evaluate(0.5 * (record.t0 + record.t1))
+                        .map_err(failed)?,
+                );
+            }
+        }
         Ok(Some(
-            chamfer_edges_asymmetric(s, &[v3(edge)], None, a, b, None).map_err(refused)?,
+            chamfer_edges_asymmetric(s, &points, None, a, b, None).map_err(refused)?,
         ))
     }
 
