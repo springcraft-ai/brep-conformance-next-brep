@@ -14,9 +14,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_blend"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55d3c2053f09c0e81e6df33a2dcc01b4e166218890bff84b4378e18535513318"
+checksum = "a0a827607b4b9fcf083af376f393da3624179ee2375245eb92f8033fdcf05329"
 dependencies = [
  "BREP_RANSAC",
  "BREP_boolean",
@@ -36,9 +36,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_boolean"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd481de59f96f23df5d77288b5583055b07f8e561ad29869e9e3c40c81ef2f8e"
+checksum = "65d916a310eb5b7dbfef2927718c7260c234e6403d5529f0ee3c01d9a3d333b8"
 dependencies = [
  "BREP_RANSAC",
  "BREP_geometry",
@@ -55,9 +55,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_cam"
-version = "0.27.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c363da2a3670e19a9a83191656bf49d61f4bcac51440efb4531257e15d801460"
+checksum = "ed92aa346c48e02a4b355b6d0ffcb28aece974d48341037982a3e45f5daeee2e"
 dependencies = [
  "BREP_kernel",
  "rayon",
@@ -67,9 +67,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_construction"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f47659dd7c9280a9f2d4b4b414232d620af168a2871277cfa55b8b222fd09699"
+checksum = "be76757c01b55455d8836a03ab4fabdf4400b04483710d4f8a862fbf43f63c9f"
 dependencies = [
  "BREP_RANSAC",
  "BREP_boolean",
@@ -87,9 +87,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_direct_edit"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06fb5f0af9f6da1863f7b3830e402ec56770295d86d170e99fa94fe18bbf2c15"
+checksum = "0dcef85f6506787c0c50bfeac139ec55fa2d148e99c170d5da665a91a7ae1534"
 dependencies = [
  "BREP_RANSAC",
  "BREP_blend",
@@ -122,9 +122,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_geometry"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c49b09cb9a1433eee531efbcf6763ef57b84f8dddd92953668db132a6531f393"
+checksum = "3ca0a7357380a053de21a4e95bc1d0e8f5f98a6261e2bf0e1c42c2084fdf9664"
 dependencies = [
  "BREP_RANSAC",
  "rayon",
@@ -158,9 +158,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_kernel"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb9db9b4138717b68d22a1d260b697a3a4f1b9177e6a10542a25666cf87e6c8"
+checksum = "25f99b3ed12f9fe84886469a0fe663baa542f7c6346845225d2d2475d828a137"
 dependencies = [
  "BREP_RANSAC",
  "BREP_blend",
@@ -184,9 +184,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_offset"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab58246b620e85f1eccde38e0f949ae1dd5d7eb229220acd9d98c9c96e8bb93a"
+checksum = "5494fdf54bb0f7db9d5aa55824b975f90da29e43d8df369a07601b2e3e8eec1c"
 dependencies = [
  "BREP_RANSAC",
  "BREP_blend",
@@ -207,9 +207,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_plugins"
-version = "0.29.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6adb333c63d0298b937cd80698bf53c09c430b1d2cd0d78be296281a13c5af9"
+checksum = "d7bed702266b049de3ceea077a849a13c0dc5f719454c2eb789c8ca2e86e7a3e"
 dependencies = [
  "BREP_kernel",
  "BREP_script_core",
@@ -220,9 +220,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_reconstruction"
-version = "0.34.0"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3833e36ba609c80e723b618b38fe324caecda0c41af7374ce52187805b09b17"
+checksum = "39b9465242b8fe0790028eaef5c35fea8ccf8d0a2fc1f66b1cb3c4497a032a50"
 dependencies = [
  "BREP_RANSAC",
  "BREP_kernel",
@@ -232,9 +232,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_render"
-version = "0.36.0"
+version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f00a7096d56b9b906adb0ac2192118566ca31d923635119dafbb2155d0a7b97"
+checksum = "2c0c2d258a9549043da2db9e3dba248bb7c6cd92d852d71dbe78f2c705a16dba"
 dependencies = [
  "BREP_cam",
  "BREP_ecad_core",
@@ -281,9 +281,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_solvers"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3c6d61143b7752ee43dbb450191b39dd0d53aed8c08b95f5edfabf6fc990168"
+checksum = "b38439d0dafdec149a0a314f47d4b515fbb08a590f7dbc6ec520e0b9f7c20980"
 dependencies = [
  "BREP_RANSAC",
  "BREP_geometry",
@@ -300,9 +300,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_surface_offset"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46f1540ca93e1c4c3827387ba037786b725080067fbf7dea63bba0b4bd791b58"
+checksum = "83213b5298f9507bc36eeeeca3c20f0629221f0691862d74c70a3a813ace756c"
 dependencies = [
  "BREP_RANSAC",
  "BREP_geometry",
@@ -319,9 +319,9 @@ dependencies = [
 
 [[package]]
 name = "BREP_topology"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce473a9a498505ceaa9b29f8f0c247d890594f7da93e9fcb98ecacc9951cdc2f"
+checksum = "d37f32825ec70b794ea236bc231dbc7b3893ab4bba4b58be11caf429cec7366e"
 dependencies = [
  "BREP_RANSAC",
  "BREP_geometry",
