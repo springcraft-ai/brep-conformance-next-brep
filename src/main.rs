@@ -198,6 +198,19 @@ fn sketch_loop(
                 ],
             )
             .map_err(failed)?,
+            profile::Seg::Gn {
+                a,
+                apex,
+                b,
+                order,
+                w,
+            } if brep_kernel::switch!("BREP_ADAPTER_BLEND_SECTION", false) => blend_section(
+                plane.point(a),
+                plane.point(apex),
+                plane.point(b),
+                order,
+                w,
+            )?,
             profile::Seg::Gn { .. } => {
                 return Err(Refusal::unsupported(
                     "next.BREP profiles have no blend-section segment",
@@ -212,6 +225,77 @@ fn sketch_loop(
         curves.push(next);
     }
     Ok(curves)
+}
+
+fn binomial(n: usize, k: usize) -> f64 {
+    if k > n {
+        return 0.0;
+    }
+    (0..k.min(n - k)).fold(1.0, |value, i| value * (n - i) as f64 / (i + 1) as f64)
+}
+
+/// The protocol's two leg functions put over one denominator in homogeneous
+/// Bézier coordinates. With s = 1 − t, m = order + 1 and h = 1 − w, the
+/// denominator after dividing out h is (s^m + t^m)(s² + (h + 1/h)st + t²).
+/// The leg numerators are s^(m+1)(s + ht) and t^(m+1)(hs + t).
+fn blend_section(a: Vec3, apex: Vec3, b: Vec3, order: u32, w: f64) -> Result<NurbsCurve, Refusal> {
+    if !w.is_finite() || w >= 1.0 {
+        return Err(Refusal::invalid("a blend-section thumbweight must be finite and below one"));
+    }
+    if order > 16 {
+        return Err(Refusal::unsupported("next.BREP blend-section order exceeds 16"));
+    }
+    let h = 1.0 - w;
+    let m = order as usize + 1;
+    // Multiply all three polynomials by (s + t)^lift to fill the gap between
+    // the two ends of the denominator with strictly positive control weights.
+    let lift = m.saturating_sub(3);
+    let degree = m + 2 + lift;
+    let power = |i: usize, shift: usize| i.checked_sub(shift).map_or(0.0, |k| binomial(lift, k));
+    let denominator = |i: usize| power(i, 0) + (h + 1.0 / h) * power(i, 1) + power(i, 2);
+    let leg = |i: usize| power(i, 0) + h * power(i, 1);
+    let along_a = a.sub(apex);
+    let along_b = b.sub(apex);
+    let controls = (0..=degree)
+        .map(|i| {
+            let j = degree - i;
+            let basis = binomial(degree, i);
+            let weight = (denominator(i) + denominator(j)) / basis;
+            let p = apex
+                .scale(weight)
+                .add(along_a.scale(leg(i) / basis))
+                .add(along_b.scale(leg(j) / basis));
+            Vec4 { x: p.x, y: p.y, z: p.z, w: weight }
+        })
+        .collect();
+    let knots = std::iter::repeat_n(0.0, degree + 1)
+        .chain(std::iter::repeat_n(1.0, degree + 1))
+        .collect();
+    NurbsCurve::new(degree, knots, controls).map_err(failed)
+}
+
+#[cfg(test)]
+mod blend_section_tests {
+    use super::*;
+
+    #[test]
+    fn blend_section_matches_protocol_points_and_derivatives() {
+        let (a, apex, b) = ([2.0, -3.0], [6.0, -0.5], [4.0, 5.0]);
+        for order in [0, 2, 3, 16] {
+            for w in [-1.2, 0.0, 0.74] {
+                let plane = Plane::Meridian;
+                let segment = profile::Seg::Gn { a, apex, b, order, w };
+                let curve = blend_section(plane.point(a), plane.point(apex), plane.point(b), order, w).unwrap();
+                for i in 0..=64 {
+                    let t = f64::from(i) / 64.0;
+                    let (point, tangent) = curve.deriv1(t).unwrap();
+                    let (want, direction) = segment.eval(t);
+                    assert!(point.sub(plane.point(want)).length() < 1e-11, "order {order}, w {w}, t {t}");
+                    assert!(tangent.sub(plane.point(direction)).length() < 1e-10, "order {order}, w {w}, t {t}");
+                }
+            }
+        }
+    }
 }
 
 /// The suite's sweep path as next.BREP's chain of curves, from the origin starting along z: each
