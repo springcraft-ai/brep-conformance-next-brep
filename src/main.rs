@@ -941,6 +941,11 @@ impl brep_protocol::Kernel for NextBrep {
         radius: f64,
         setback: f64,
     ) -> Result<Solid, Refusal> {
+        // A setback changes only corners where three named edges meet.
+        // A single named edge keeps the ordinary fillet and its tangent chain.
+        if edges.len() == 1 && radius > 0.0 && setback.is_finite() && setback > radius {
+            return self.fillet(s, edges, radius);
+        }
         let s = some(s, "fillet")?;
         let found = edge_points(s, edges)?;
         Ok(Some(
