@@ -204,7 +204,7 @@ fn sketch_loop(
                 b,
                 order,
                 w,
-            } if brep_kernel::switch!("BREP_ADAPTER_BLEND_SECTION", false) => blend_section(
+            } if brep_kernel::switch!("BREP_ADAPTER_BLEND_SECTION", true) => blend_section(
                 plane.point(a),
                 plane.point(apex),
                 plane.point(b),
