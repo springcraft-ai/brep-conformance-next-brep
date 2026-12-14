@@ -590,13 +590,13 @@ fn faces_at(s: &BrepSolid, points: &[model::Vec3]) -> Result<Vec<u64>, Refusal> 
         .collect()
 }
 
-/// The edge's own face that the point `p` addresses: the one face of the two whose trimmed
-/// region holds `p` within the contract's `10·ε`, so a point on either of two faces that share
-/// one carrier (a cylinder's two halves, coplanar pieces) names that face. `None` when no face,
-/// or more than one, holds it.
-fn face_of_edge_at(faces: &[&brep_kernel::FaceRecord], p: model::Vec3) -> Option<u64> {
+/// The unique trimmed face that holds `p` within the contract's `10·ε`.
+fn unique_trimmed_face_at<'a>(
+    faces: impl Iterator<Item = &'a brep_kernel::FaceRecord>,
+    p: model::Vec3,
+) -> Option<u64> {
     let q = v3(p);
-    let mut hits = faces.iter().filter(|f| {
+    let mut hits = faces.filter(|f| {
         let Ok(hit) = brep_kernel::project_point_to_surface(&f.surface, q) else {
             return false;
         };
@@ -1173,30 +1173,57 @@ impl brep_protocol::Kernel for NextBrep {
         let s = some(s, "chamfer")?;
         let id = edge_at(s, edge)?;
         let (_, faces) = brep_blend::fillet::analyze::edge_and_faces(s, id).map_err(refused)?;
-        let named = match face_of_edge_at(&faces, face) {
+        let named = match unique_trimmed_face_at(faces.iter().copied(), face) {
             Some(id) => id,
             None => faces_at(s, &[face])?[0],
+        };
+        let chain = brep_blend::blend::chain::collect_smooth_chain(s, id).ok();
+        let invalid_face =
+            || Refusal::invalid("the face named is not one of the two faces at the edge named");
+        let named = if faces.iter().any(|mate| mate.id == named) {
+            named
+        } else {
+            // A closed rim can run along several patches of one wall. Read the
+            // named patch from the same ordered rim sides the chamfer will march.
+            let rim = chain
+                .as_ref()
+                .filter(|chain| chain.closed)
+                .ok_or_else(invalid_face)?;
+            let first = rim
+                .segments
+                .iter()
+                .any(|segment| segment.first.face.id == named);
+            let second = rim
+                .segments
+                .iter()
+                .any(|segment| segment.second.face.id == named);
+            let all_faces = s.shells.iter().flat_map(|shell| shell.faces.iter());
+            if first == second || unique_trimmed_face_at(all_faces, face) != Some(named) {
+                return Err(invalid_face());
+            }
+            let seed = rim
+                .segments
+                .iter()
+                .find(|segment| segment.edge.id == id)
+                .ok_or_else(invalid_face)?;
+            if first {
+                seed.first.face.id
+            } else {
+                seed.second.face.id
+            }
         };
         let (a, b) = match faces.as_slice() {
             [first, _] if first.id == named => (d1, d2),
             [_, second] if second.id == named => (d2, d1),
-            _ => {
-                return Err(Refusal::invalid(
-                    "the face named is not one of the two faces at the edge named",
-                ));
-            }
+            _ => return Err(invalid_face()),
         };
         // The cut runs along the named edge's chain, `d1` kept on the named face's side across
         // each join: the named edge first (its faces set the sides), then a point of every other
         // edge of its smooth chain, which next.BREP chamfers as one when the selection covers it.
         let mut points = vec![v3(edge)];
-        if let Ok((members, _)) = brep_blend::blend::smooth_chain_members(s, id) {
-            for member in members.into_iter().filter(|member| *member != id) {
-                let record = s
-                    .edges
-                    .iter()
-                    .find(|e| e.id == member)
-                    .ok_or_else(|| Refusal::invalid("a chain edge has no record"))?;
+        if let Some(chain) = chain {
+            for segment in chain.segments.into_iter().filter(|segment| segment.edge.id != id) {
+                let record = segment.edge;
                 points.push(
                     record
                         .curve
