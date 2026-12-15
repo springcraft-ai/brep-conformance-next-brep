@@ -1380,12 +1380,29 @@ impl brep_protocol::Kernel for NextBrep {
         .map_err(failed)
     }
 
-    /// next.BREP's reading of the file's solids as one solid set.
+    /// A placed assembly (more than one instance, nested at least once) is read as one solid
+    /// set; any other file through next.BREP's ordinary reader, which must hold one solid.
+    /// `BREP_STEP_READ_SOLID_SET=0` reads every file the ordinary way.
     fn read_step(&mut self, text: &str) -> Result<Solid, Refusal> {
-        match brep_kernel::import_step_solid_set(text) {
-            Ok(s) => Ok(solid(s)),
-            Err(brep_kernel::StepBodyError::Refused(e)) => Err(refused(e)),
-            Err(e) => Err(failed(e.to_string())),
+        if brep_kernel::switch!("BREP_STEP_READ_SOLID_SET", true)
+            && brep_kernel::read_step_assembly_outline(text)
+                .ok()
+                .flatten()
+                .is_some_and(|outline| outline.instances > 1 && outline.nested_depth > 0)
+        {
+            return match brep_kernel::import_step_solid_set(text) {
+                Ok(s) => Ok(solid(s)),
+                Err(brep_kernel::StepBodyError::Refused(e)) => Err(refused(e)),
+                Err(e) => Err(failed(e.to_string())),
+            };
+        }
+        let mut solids = brep_kernel::import_step(text).map_err(failed)?;
+        match solids.len() {
+            0 => Err(Refusal::invalid("the file holds no solid")),
+            1 => Ok(solid(solids.remove(0))),
+            n => Err(Refusal::unsupported(format!(
+                "the file holds {n} solids, and next.BREP reads each as a solid of its own"
+            ))),
         }
     }
 
