@@ -36,7 +36,8 @@ classification, rigid and affine maps, fillets (constant, variable, conic, of se
 once, curvature-continuous, by setback, between faces and full rounds), chamfers, offsets, face
 offsets, shells, thickening, drafts, face deletes and moves, plane splits, sections, sewing, the
 nearest point, normals, curvatures, interference, the least bounding box, hidden-line projections,
-displays, meshes and STEP with next.BREP's own calls.
+displays, meshes and STEP with next.BREP's own calls. It reads a STEP file's solids as one solid
+set, by next.BREP's own reading of the file as a set.
 
 next.BREP takes an edge or a face by a point and finds the nearest within about a millimetre. The
 contract names an edge or a face only within `10·ε`, so the adapter first holds each point to that,
@@ -58,15 +59,16 @@ classifier calls a point on the boundary within ten times the tolerance it is bu
 built with a tenth of that. It declares 4e-3 mm, the edge-to-face disagreement next.BREP's validator
 accepts in a valid solid.
 
-Left out of `supports`, since next.BREP 0.38.0 has no public call of the protocol's shape for
+Left out of `supports`, since next.BREP 0.39.0 has no public call of the protocol's shape for
 them: ray casts, distance and Betti numbers.
 
-next.BREP's extrusions and revolutions take a profile with holes. A sweep along a path takes one too:
+next.BREP's extrusions and revolutions take a profile with holes, and so does its loft through
+sections, which pairs each section's holes by where they sit. A sweep along a path takes one too:
 each loop is swept rigidly with the same twist and the holes' sweeps are subtracted from the outer one.
-Lofts and screws take one loop, so a profile with holes is unsupported there.
+The two-section loft and screws take one loop, so a profile with holes is unsupported there.
 
-A profile's periodic spline is next.BREP's periodic B-spline on the period's points, which takes
-evenly spaced knots, so a spline on other knots is unsupported; a conic is its rational quadratic
+A profile's periodic spline is next.BREP's periodic B-spline on the period's points and the
+profile's own knots; a conic is its rational quadratic
 through the two ends and the apex. A blend-section segment has no next.BREP curve and is
 unsupported.
 
