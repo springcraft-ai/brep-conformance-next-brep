@@ -10,9 +10,9 @@ use brep_kernel::{
     classify_point, delete_faces_and_heal, draft_faces, export_step, extrude_profile_brep,
     extrude_profile_with_holes, fillet_edges_conic_setback, fillet_edges_g2, fillet_edges_radii,
     fillet_edges_setback, fillet_edges_setback_g2, fillet_edges_variable_law, fillet_faces,
-    full_round, import_step, loft_profile_brep, make_arc, make_box_brep, make_cone_brep,
-    make_cylinder_brep, make_line, make_periodic_bspline, make_slab_brep, make_sphere_brep,
-    make_torus_brep, offset_shell_rounded, offset_solid, project_point_to_curve,
+    full_round, loft_profile_brep, loft_profile_with_holes, make_arc, make_box_brep,
+    make_cone_brep, make_cylinder_brep, make_line, make_periodic_bspline_on_knots, make_slab_brep,
+    make_sphere_brep, make_torus_brep, offset_shell_rounded, offset_solid, project_point_to_curve,
     resolve_face_by_point, revolve_profile_brep, revolve_profile_with_holes, rotate_faces,
     screw_profile_brep, sew_step, solid_closest_points, solid_display, solid_interference,
     solid_least_box, solid_mass_properties, solid_mass_properties_full, solid_outward_normals,
@@ -179,21 +179,13 @@ fn sketch_loop(
                     make_arc(c, ax, y, radius, a0, a1).map_err(failed)?
                 }
             }
-            // next.BREP's periodic B-spline is on evenly spaced knots, from one period's points;
-            // the protocol's lists those points and then the first `degree` again.
+            // next.BREP's periodic B-spline on the wrapped knots, from one period's points; the
+            // protocol's lists those points and then the first `degree` again, and its knots are
+            // the wrapped ones next.BREP takes.
             profile::Seg::Spline(ref sp) => {
-                let steps: Vec<f64> = sp.knots.windows(2).map(|k| k[1] - k[0]).collect();
-                let even = steps
-                    .iter()
-                    .all(|d| (d - steps[0]).abs() <= 1e-12 * steps[0].abs().max(1.0));
-                if !even {
-                    return Err(Refusal::unsupported(
-                        "next.BREP's periodic B-spline takes evenly spaced knots",
-                    ));
-                }
                 let period = sp.ctrl.len().saturating_sub(sp.degree);
                 let points: Vec<Vec3> = sp.ctrl[..period].iter().map(|&q| plane.point(q)).collect();
-                make_periodic_bspline(sp.degree, &points).map_err(failed)?
+                make_periodic_bspline_on_knots(sp.degree, &points, &sp.knots).map_err(failed)?
             }
             // The rational quadratic through `a`, `apex` and `b`, weighted 1, `w`, 1.
             profile::Seg::Conic { a, apex, b, w } => NurbsCurve::new(
@@ -468,11 +460,14 @@ fn edge_at(s: &BrepSolid, p: model::Vec3) -> Result<u64, Refusal> {
 /// Every edge that passes within `10·ε` of a point, by next.BREP's own projection onto each edge.
 fn edges_near(s: &BrepSolid, p: model::Vec3) -> impl Iterator<Item = u64> + '_ {
     let q = v3(p);
-    s.edges.iter().filter(|e| !e.degenerate).filter_map(move |e| {
-        let hit = project_point_to_curve(&e.curve, q).ok()?;
-        let within = hit.u >= e.t0.min(e.t1) && hit.u <= e.t0.max(e.t1);
-        (within && hit.distance <= ADDRESS).then_some(e.id)
-    })
+    s.edges
+        .iter()
+        .filter(|e| !e.degenerate)
+        .filter_map(move |e| {
+            let hit = project_point_to_curve(&e.curve, q).ok()?;
+            let within = hit.u >= e.t0.min(e.t1) && hit.u <= e.t0.max(e.t1);
+            (within && hit.distance <= ADDRESS).then_some(e.id)
+        })
 }
 
 /// Whether an edge is a seam of `face`: every use of the edge lies in that one face, so a point on
@@ -480,7 +475,11 @@ fn edges_near(s: &BrepSolid, p: model::Vec3) -> impl Iterator<Item = u64> + '_ {
 fn seam_of(s: &BrepSolid, edge: u64, face: u64) -> bool {
     s.shells.iter().flat_map(|sh| &sh.faces).all(|f| {
         f.id == face
-            || !f.loops.iter().flat_map(|l| &l.coedges).any(|c| c.edge_id == edge)
+            || !f
+                .loops
+                .iter()
+                .flat_map(|l| &l.coedges)
+                .any(|c| c.edge_id == edge)
     })
 }
 
@@ -519,7 +518,11 @@ fn face_of_edge_at(faces: &[&brep_kernel::FaceRecord], p: model::Vec3) -> Option
         };
         hit.distance <= ADDRESS
             && matches!(
-                brep_kernel::parameter_point_in_face(f, brep_kernel::Vec2 { x: hit.u, y: hit.v }, ADDRESS),
+                brep_kernel::parameter_point_in_face(
+                    f,
+                    brep_kernel::Vec2 { x: hit.u, y: hit.v },
+                    ADDRESS
+                ),
                 Ok(brep_kernel::PolygonClass::Inside | brep_kernel::PolygonClass::Boundary)
             )
     });
@@ -570,7 +573,7 @@ impl brep_protocol::Kernel for NextBrep {
     }
 
     fn version(&self) -> String {
-        "0.38.0".into()
+        "0.39.0".into()
     }
 
     fn tolerance(&self) -> f64 {
@@ -592,6 +595,22 @@ impl brep_protocol::Kernel for NextBrep {
         profiles: &[profile::Profile],
         heights: &[f64],
     ) -> Result<Solid, Refusal> {
+        // Sections with holes: next.BREP's loft of each section's loops, which pairs the holes by
+        // where they sit. Each loop goes as the one-loop loft draws it (a whole circle halved).
+        if profiles.iter().any(|p| p.loops.len() > 1) {
+            let sections = profiles
+                .iter()
+                .zip(heights)
+                .map(|(p, &h)| {
+                    p.loops
+                        .iter()
+                        .map(|segs| sketch_loop(segs, Plane::Xy(h), true))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let s = loft_profile_with_holes(&sections).map_err(refused)?;
+            return place(s, frame).map(Some);
+        }
         let sections = profiles
             .iter()
             .zip(heights)
@@ -1226,18 +1245,16 @@ impl brep_protocol::Kernel for NextBrep {
         .map_err(failed)
     }
 
+    /// next.BREP's reading of the file's solids as one solid set.
     fn read_step(&mut self, text: &str) -> Result<Solid, Refusal> {
-        let mut solids = import_step(text).map_err(failed)?;
-        match solids.len() {
-            0 => Err(Refusal::invalid("the file holds no solid")),
-            1 => Ok(solid(solids.remove(0))),
-            n => Err(Refusal::unsupported(format!(
-                "the file holds {n} solids, and next.BREP reads each as a solid of its own"
-            ))),
+        match brep_kernel::import_step_solid_set(text) {
+            Ok(s) => Ok(solid(s)),
+            Err(brep_kernel::StepBodyError::Refused(e)) => Err(refused(e)),
+            Err(e) => Err(failed(e.to_string())),
         }
     }
 
-    /// What next.BREP 0.38.0 has one call of the protocol's shape for. It has no such call for ray
+    /// What next.BREP 0.39.0 has one call of the protocol's shape for. It has no such call for ray
     /// casts, distances or Betti numbers, so those are left out with the operations it does not
     /// have.
     fn supports(&self) -> Vec<String> {
