@@ -204,18 +204,13 @@ fn sketch_loop(
                 b,
                 order,
                 w,
-            } if brep_kernel::switch!("BREP_ADAPTER_BLEND_SECTION", true) => blend_section(
+            } => blend_section(
                 plane.point(a),
                 plane.point(apex),
                 plane.point(b),
                 order,
                 w,
             )?,
-            profile::Seg::Gn { .. } => {
-                return Err(Refusal::unsupported(
-                    "next.BREP profiles have no blend-section segment",
-                ));
-            }
             _ => {
                 return Err(Refusal::unsupported(
                     "the adapter does not know this kind of profile segment",
@@ -590,13 +585,13 @@ fn faces_at(s: &BrepSolid, points: &[model::Vec3]) -> Result<Vec<u64>, Refusal> 
         .collect()
 }
 
-/// The unique trimmed face that holds `p` within the contract's `10·ε`.
-fn unique_trimmed_face_at<'a>(
-    faces: impl Iterator<Item = &'a brep_kernel::FaceRecord>,
-    p: model::Vec3,
-) -> Option<u64> {
+/// The edge's own face that the point `p` addresses: the one face of the two whose trimmed
+/// region holds `p` within the contract's `10·ε`, so a point on either of two faces that share
+/// one carrier (a cylinder's two halves, coplanar pieces) names that face. `None` when no face,
+/// or more than one, holds it.
+fn face_of_edge_at(faces: &[&brep_kernel::FaceRecord], p: model::Vec3) -> Option<u64> {
     let q = v3(p);
-    let mut hits = faces.filter(|f| {
+    let mut hits = faces.iter().filter(|f| {
         let Ok(hit) = brep_kernel::project_point_to_surface(&f.surface, q) else {
             return false;
         };
@@ -941,11 +936,6 @@ impl brep_protocol::Kernel for NextBrep {
         radius: f64,
         setback: f64,
     ) -> Result<Solid, Refusal> {
-        // A setback changes only corners where three named edges meet.
-        // A single named edge keeps the ordinary fillet and its tangent chain.
-        if edges.len() == 1 && radius > 0.0 && setback.is_finite() && setback > radius {
-            return self.fillet(s, edges, radius);
-        }
         let s = some(s, "fillet")?;
         let found = edge_points(s, edges)?;
         Ok(Some(
@@ -1173,67 +1163,21 @@ impl brep_protocol::Kernel for NextBrep {
         let s = some(s, "chamfer")?;
         let id = edge_at(s, edge)?;
         let (_, faces) = brep_blend::fillet::analyze::edge_and_faces(s, id).map_err(refused)?;
-        let named = match unique_trimmed_face_at(faces.iter().copied(), face) {
+        let named = match face_of_edge_at(&faces, face) {
             Some(id) => id,
             None => faces_at(s, &[face])?[0],
-        };
-        let chain = brep_blend::blend::chain::collect_smooth_chain(s, id).ok();
-        let invalid_face =
-            || Refusal::invalid("the face named is not one of the two faces at the edge named");
-        let named = if faces.iter().any(|mate| mate.id == named) {
-            named
-        } else {
-            // A closed rim can run along several patches of one wall. Read the
-            // named patch from the same ordered rim sides the chamfer will march.
-            let rim = chain
-                .as_ref()
-                .filter(|chain| chain.closed)
-                .ok_or_else(invalid_face)?;
-            let first = rim
-                .segments
-                .iter()
-                .any(|segment| segment.first.face.id == named);
-            let second = rim
-                .segments
-                .iter()
-                .any(|segment| segment.second.face.id == named);
-            let all_faces = s.shells.iter().flat_map(|shell| shell.faces.iter());
-            if first == second || unique_trimmed_face_at(all_faces, face) != Some(named) {
-                return Err(invalid_face());
-            }
-            let seed = rim
-                .segments
-                .iter()
-                .find(|segment| segment.edge.id == id)
-                .ok_or_else(invalid_face)?;
-            if first {
-                seed.first.face.id
-            } else {
-                seed.second.face.id
-            }
         };
         let (a, b) = match faces.as_slice() {
             [first, _] if first.id == named => (d1, d2),
             [_, second] if second.id == named => (d2, d1),
-            _ => return Err(invalid_face()),
-        };
-        // The cut runs along the named edge's chain, `d1` kept on the named face's side across
-        // each join: the named edge first (its faces set the sides), then a point of every other
-        // edge of its smooth chain, which next.BREP chamfers as one when the selection covers it.
-        let mut points = vec![v3(edge)];
-        if let Some(chain) = chain {
-            for segment in chain.segments.into_iter().filter(|segment| segment.edge.id != id) {
-                let record = segment.edge;
-                points.push(
-                    record
-                        .curve
-                        .evaluate(0.5 * (record.t0 + record.t1))
-                        .map_err(failed)?,
-                );
+            _ => {
+                return Err(Refusal::invalid(
+                    "the face named is not one of the two faces at the edge named",
+                ));
             }
-        }
+        };
         Ok(Some(
-            chamfer_edges_asymmetric(s, &points, None, a, b, None).map_err(refused)?,
+            chamfer_edges_asymmetric(s, &[v3(edge)], None, a, b, None).map_err(refused)?,
         ))
     }
 
@@ -1380,29 +1324,12 @@ impl brep_protocol::Kernel for NextBrep {
         .map_err(failed)
     }
 
-    /// A placed assembly (more than one instance, nested at least once) is read as one solid
-    /// set; any other file through next.BREP's ordinary reader, which must hold one solid.
-    /// `BREP_STEP_READ_SOLID_SET=0` reads every file the ordinary way.
+    /// next.BREP's reading of the file's solids as one solid set.
     fn read_step(&mut self, text: &str) -> Result<Solid, Refusal> {
-        if brep_kernel::switch!("BREP_STEP_READ_SOLID_SET", true)
-            && brep_kernel::read_step_assembly_outline(text)
-                .ok()
-                .flatten()
-                .is_some_and(|outline| outline.instances > 1 && outline.nested_depth > 0)
-        {
-            return match brep_kernel::import_step_solid_set(text) {
-                Ok(s) => Ok(solid(s)),
-                Err(brep_kernel::StepBodyError::Refused(e)) => Err(refused(e)),
-                Err(e) => Err(failed(e.to_string())),
-            };
-        }
-        let mut solids = brep_kernel::import_step(text).map_err(failed)?;
-        match solids.len() {
-            0 => Err(Refusal::invalid("the file holds no solid")),
-            1 => Ok(solid(solids.remove(0))),
-            n => Err(Refusal::unsupported(format!(
-                "the file holds {n} solids, and next.BREP reads each as a solid of its own"
-            ))),
+        match brep_kernel::import_step_solid_set(text) {
+            Ok(s) => Ok(solid(s)),
+            Err(brep_kernel::StepBodyError::Refused(e)) => Err(refused(e)),
+            Err(e) => Err(failed(e.to_string())),
         }
     }
 
