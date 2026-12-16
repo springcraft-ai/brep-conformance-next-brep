@@ -10,7 +10,7 @@ use brep_kernel::{
     classify_point, delete_faces_and_heal, draft_faces, export_step, extrude_profile_brep,
     extrude_profile_with_holes, fillet_edges_conic_setback, fillet_edges_g2, fillet_edges_radii,
     fillet_edges_setback, fillet_edges_setback_g2, fillet_edges_variable_law, fillet_faces,
-    full_round, loft_profile_brep, loft_profile_with_holes, make_arc, make_box_brep,
+    full_round, loft_profile_brep_with_smooth_side, loft_profile_with_holes, make_arc, make_box_brep,
     make_cone_brep, make_cylinder_brep, make_line, make_periodic_bspline_on_knots, make_slab_brep,
     make_sphere_brep, make_torus_brep, offset_shell_rounded, offset_solid, project_point_to_curve,
     resolve_face_by_point, revolve_profile_brep, revolve_profile_with_holes, rotate_faces,
@@ -432,7 +432,7 @@ fn make(p: &Primitive) -> Result<BrepSolid, Refusal> {
                 sketch(profile, Plane::Xy(0.0))?,
                 sketch(top, Plane::Xy(*height))?,
             ];
-            (loft_profile_brep(&sections).map_err(refused)?, frame)
+            (loft_profile_brep_with_smooth_side(&sections).map_err(refused)?, frame)
         }
         // The protocol's sweep carries the profile rigidly: each line extrudes it and each arc
         // revolves it, next.BREP's `Rigid` placement.
@@ -484,7 +484,7 @@ fn make(p: &Primitive) -> Result<BrepSolid, Refusal> {
             // rotation-minimizing frame with the twist about the path; its stations refined to
             // 1e-7, under the suite's area bar of 1e-6 relative.
             let swept = |section: &[NurbsCurve]| {
-                brep_kernel::sweep_profile_twisted_within(
+                brep_kernel::sweep_profile_twisted_with_smooth_side(
                     section,
                     &curve,
                     *twist,
@@ -695,7 +695,7 @@ impl brep_protocol::Kernel for NextBrep {
             .zip(heights)
             .map(|(p, &h)| sketch(p, Plane::Xy(h)))
             .collect::<Result<Vec<_>, _>>()?;
-        let s = loft_profile_brep(&sections).map_err(refused)?;
+        let s = loft_profile_brep_with_smooth_side(&sections).map_err(refused)?;
         place(s, frame).map(Some)
     }
 
