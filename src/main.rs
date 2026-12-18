@@ -10,7 +10,7 @@ use brep_kernel::{
     classify_point, delete_faces_and_heal, draft_faces, export_step, extrude_profile_brep,
     extrude_profile_with_holes, fillet_edges_conic_setback, fillet_edges_g2, fillet_edges_radii,
     fillet_edges_setback, fillet_edges_setback_g2, fillet_edges_variable_law, fillet_faces,
-    full_round, loft_profile_brep, loft_profile_with_holes, make_arc, make_box_brep,
+    full_round, loft_profile_brep_with_smooth_side, loft_profile_with_holes, make_arc, make_box_brep,
     make_cone_brep, make_cylinder_brep, make_line, make_periodic_bspline_on_knots, make_slab_brep,
     make_sphere_brep, make_torus_brep, offset_shell_rounded, offset_solid, project_point_to_curve,
     resolve_face_by_point, revolve_profile_brep, revolve_profile_with_holes, rotate_faces,
@@ -198,11 +198,19 @@ fn sketch_loop(
                 ],
             )
             .map_err(failed)?,
-            profile::Seg::Gn { .. } => {
-                return Err(Refusal::unsupported(
-                    "next.BREP profiles have no blend-section segment",
-                ));
-            }
+            profile::Seg::Gn {
+                a,
+                apex,
+                b,
+                order,
+                w,
+            } => blend_section(
+                plane.point(a),
+                plane.point(apex),
+                plane.point(b),
+                order,
+                w,
+            )?,
             _ => {
                 return Err(Refusal::unsupported(
                     "the adapter does not know this kind of profile segment",
@@ -212,6 +220,77 @@ fn sketch_loop(
         curves.push(next);
     }
     Ok(curves)
+}
+
+fn binomial(n: usize, k: usize) -> f64 {
+    if k > n {
+        return 0.0;
+    }
+    (0..k.min(n - k)).fold(1.0, |value, i| value * (n - i) as f64 / (i + 1) as f64)
+}
+
+/// The protocol's two leg functions put over one denominator in homogeneous
+/// Bézier coordinates. With s = 1 − t, m = order + 1 and h = 1 − w, the
+/// denominator after dividing out h is (s^m + t^m)(s² + (h + 1/h)st + t²).
+/// The leg numerators are s^(m+1)(s + ht) and t^(m+1)(hs + t).
+fn blend_section(a: Vec3, apex: Vec3, b: Vec3, order: u32, w: f64) -> Result<NurbsCurve, Refusal> {
+    if !w.is_finite() || w >= 1.0 {
+        return Err(Refusal::invalid("a blend-section thumbweight must be finite and below one"));
+    }
+    if order > 16 {
+        return Err(Refusal::unsupported("next.BREP blend-section order exceeds 16"));
+    }
+    let h = 1.0 - w;
+    let m = order as usize + 1;
+    // Multiply all three polynomials by (s + t)^lift to fill the gap between
+    // the two ends of the denominator with strictly positive control weights.
+    let lift = m.saturating_sub(3);
+    let degree = m + 2 + lift;
+    let power = |i: usize, shift: usize| i.checked_sub(shift).map_or(0.0, |k| binomial(lift, k));
+    let denominator = |i: usize| power(i, 0) + (h + 1.0 / h) * power(i, 1) + power(i, 2);
+    let leg = |i: usize| power(i, 0) + h * power(i, 1);
+    let along_a = a.sub(apex);
+    let along_b = b.sub(apex);
+    let controls = (0..=degree)
+        .map(|i| {
+            let j = degree - i;
+            let basis = binomial(degree, i);
+            let weight = (denominator(i) + denominator(j)) / basis;
+            let p = apex
+                .scale(weight)
+                .add(along_a.scale(leg(i) / basis))
+                .add(along_b.scale(leg(j) / basis));
+            Vec4 { x: p.x, y: p.y, z: p.z, w: weight }
+        })
+        .collect();
+    let knots = std::iter::repeat_n(0.0, degree + 1)
+        .chain(std::iter::repeat_n(1.0, degree + 1))
+        .collect();
+    NurbsCurve::new(degree, knots, controls).map_err(failed)
+}
+
+#[cfg(test)]
+mod blend_section_tests {
+    use super::*;
+
+    #[test]
+    fn blend_section_matches_protocol_points_and_derivatives() {
+        let (a, apex, b) = ([2.0, -3.0], [6.0, -0.5], [4.0, 5.0]);
+        for order in [0, 2, 3, 16] {
+            for w in [-1.2, 0.0, 0.74] {
+                let plane = Plane::Meridian;
+                let segment = profile::Seg::Gn { a, apex, b, order, w };
+                let curve = blend_section(plane.point(a), plane.point(apex), plane.point(b), order, w).unwrap();
+                for i in 0..=64 {
+                    let t = f64::from(i) / 64.0;
+                    let (point, tangent) = curve.deriv1(t).unwrap();
+                    let (want, direction) = segment.eval(t);
+                    assert!(point.sub(plane.point(want)).length() < 1e-11, "order {order}, w {w}, t {t}");
+                    assert!(tangent.sub(plane.point(direction)).length() < 1e-10, "order {order}, w {w}, t {t}");
+                }
+            }
+        }
+    }
 }
 
 /// The suite's sweep path as next.BREP's chain of curves, from the origin starting along z: each
@@ -353,7 +432,7 @@ fn make(p: &Primitive) -> Result<BrepSolid, Refusal> {
                 sketch(profile, Plane::Xy(0.0))?,
                 sketch(top, Plane::Xy(*height))?,
             ];
-            (loft_profile_brep(&sections).map_err(refused)?, frame)
+            (loft_profile_brep_with_smooth_side(&sections).map_err(refused)?, frame)
         }
         // The protocol's sweep carries the profile rigidly: each line extrudes it and each arc
         // revolves it, next.BREP's `Rigid` placement.
@@ -405,7 +484,7 @@ fn make(p: &Primitive) -> Result<BrepSolid, Refusal> {
             // rotation-minimizing frame with the twist about the path; its stations refined to
             // 1e-7, under the suite's area bar of 1e-6 relative.
             let swept = |section: &[NurbsCurve]| {
-                brep_kernel::sweep_profile_twisted_within(
+                brep_kernel::sweep_profile_twisted_with_smooth_side(
                     section,
                     &curve,
                     *twist,
@@ -573,7 +652,7 @@ impl brep_protocol::Kernel for NextBrep {
     }
 
     fn version(&self) -> String {
-        "0.39.0".into()
+        "0.40.0".into()
     }
 
     fn tolerance(&self) -> f64 {
@@ -616,7 +695,7 @@ impl brep_protocol::Kernel for NextBrep {
             .zip(heights)
             .map(|(p, &h)| sketch(p, Plane::Xy(h)))
             .collect::<Result<Vec<_>, _>>()?;
-        let s = loft_profile_brep(&sections).map_err(refused)?;
+        let s = loft_profile_brep_with_smooth_side(&sections).map_err(refused)?;
         place(s, frame).map(Some)
     }
 
@@ -1254,7 +1333,7 @@ impl brep_protocol::Kernel for NextBrep {
         }
     }
 
-    /// What next.BREP 0.39.0 has one call of the protocol's shape for. It has no such call for ray
+    /// What next.BREP 0.40.0 has one call of the protocol's shape for. It has no such call for ray
     /// casts, distances or Betti numbers, so those are left out with the operations it does not
     /// have.
     fn supports(&self) -> Vec<String> {
