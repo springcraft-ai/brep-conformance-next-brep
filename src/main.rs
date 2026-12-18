@@ -807,6 +807,7 @@ impl brep_protocol::Kernel for NextBrep {
         // The suite's fillet follows each picked edge's tangent chain and refuses a pair of
         // balls that could not each touch both faces they roll on.
         let options = brep_kernel::FilletOptions {
+            corner_style: brep_kernel::FilletCornerStyle::Mitre,
             follow_tangent_chains: true,
             refuse_pinch: true,
             ..Default::default()
